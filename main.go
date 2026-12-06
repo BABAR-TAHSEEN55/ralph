@@ -15,6 +15,7 @@ func handle(conn net.Conn) {
 
 	r := bufio.NewReader(conn)
 	for {
+		// Cuz array is what the client would be sending
 		v := helpers.Value{Type: helpers.Array}
 		if err := v.ReadArray(r); err != nil {
 			if err != io.EOF {
@@ -22,9 +23,11 @@ func handle(conn net.Conn) {
 			}
 			return
 		}
-		if _, err := conn.Write([]byte(v.Reply(v.Array))); err != nil {
-			return
-		}
+		helpers.Handle(conn, &v)
+
+		// if _, err := conn.Write([]byte(v.Reply(v.Array))); err != nil {
+		// 	return
+		// }
 	}
 }
 

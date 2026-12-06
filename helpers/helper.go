@@ -4,11 +4,19 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"sync"
+
+	"net"
 	"strconv"
 	"strings"
 )
 
 type ValueType string
+
+var (
+	DB   = map[string]string{}
+	dbMU sync.RWMutex
+)
 
 // Formats
 const (
@@ -16,6 +24,7 @@ const (
 	Bulk    ValueType = "$"
 	String  ValueType = "+"
 	Integer ValueType = ":"
+	Error   ValueType = "-"
 )
 
 type Value struct {
@@ -24,6 +33,7 @@ type Value struct {
 	integer int
 	string  string
 	Array   []Value
+	err     string
 }
 
 func readLength(r *bufio.Reader, prefix ValueType) (int, error) {
@@ -75,7 +85,6 @@ func (v *Value) readBulk(r *bufio.Reader) (Value, error) {
 }
 
 func (v *Value) Reply(args []Value) string {
-
 	if len(args) == 0 {
 		return "-ERR no arguments provided\r\n"
 	}
@@ -83,10 +92,135 @@ func (v *Value) Reply(args []Value) string {
 	case "ping":
 		return "+PONG\r\n"
 	case "echo":
+		if len(args) < 2 {
+			return "-ERR wrong number of arguments for 'echo'\r\n"
+		}
 		msg := args[1].bulk
 		return "+" + msg + "\r\n"
-
 	default:
 		return "-ERR unknown command\r\n"
 	}
+}
+
+type Handler func(*Value) *Value
+
+var Handlers = map[string]Handler{
+	"GET":     get,
+	"COMMAND": command,
+	"SET":     set,
+	"PING":    ping,
+	"ECHO":    echo,
+}
+
+func Handle(conn net.Conn, v *Value) {
+	if v == nil || len(v.Array) == 0 {
+		return
+	}
+	cmd := strings.ToUpper(v.Array[0].bulk)
+	handler, ok := Handlers[cmd]
+	if !ok {
+		fmt.Println("Invalid command ", cmd)
+		return
+	}
+	reply := handler(v)
+	w := NewWriter(conn)
+	w.Write(reply)
+
+}
+
+type Writer struct {
+	writer io.Writer
+}
+
+func NewWriter(w io.Writer) *Writer {
+	return &Writer{writer: bufio.NewWriter(w)}
+}
+
+func (w *Writer) Write(v *Value) {
+	if v == nil {
+		return
+	}
+	var reply string
+	switch v.Type {
+	case String:
+		reply = "+" + v.string + "\r\n"
+	case Error:
+		reply = "-" + v.err + "\r\n"
+	case Bulk:
+		reply = "$" + strconv.Itoa(len(v.bulk)) + "\r\n" + v.bulk + "\r\n"
+	case Integer:
+		reply = ":" + strconv.Itoa(v.integer) + "\r\n"
+	case Array:
+		reply = "*" + strconv.Itoa(len(v.Array)) + "\r\n"
+		_, _ = w.writer.Write([]byte(reply))
+		for i := range v.Array {
+			w.Write(&v.Array[i])
+		}
+		return
+	default:
+		reply = "-ERR unknown type\r\n"
+	}
+	_, _ = w.writer.Write([]byte(reply))
+	if flusher, ok := w.writer.(interface{ Flush() error }); ok {
+		_ = flusher.Flush()
+	}
+}
+
+func get(v *Value) *Value {
+	args := v.Array[1:]
+	if len(args) != 1 {
+		return &Value{Type: Error, err: "ERR Invalid number of arguments for 'GET'"}
+	}
+	name := args[0].bulk
+
+	dbMU.RLock()
+	val, _ := DB[name]
+	dbMU.RUnlock()
+	fmt.Println("Assigned Value: ", val)
+	return &Value{Type: Bulk, bulk: val}
+}
+
+func command(v *Value) *Value {
+	return &Value{Type: String, string: "OK"}
+}
+
+func set(v *Value) *Value {
+	args := v.Array[1:]
+	if len(args) > 2 {
+		return &Value{Type: Error, err: "ERR Invalid number of arguments for method 'SET'"}
+	}
+
+	key := args[0].bulk
+	val := args[1].bulk
+
+	dbMU.Lock()
+	DB[key] = val
+	dbMU.Unlock()
+
+	return &Value{Type: String, string: "OK"}
+}
+
+func ping(v *Value) *Value {
+	// 	args := v.Array[1:]
+	// 	fmt.Println("DEBUG", args)
+	// 	if len(args) != 1 {
+	// 		return &Value{Type: Error, err: "ERR Invalid number of arguments for method 'PING'"}
+	// 	}
+	//
+	// 	name := args[0].bulk
+	// 	_, _ = DB[name]
+	return &Value{Type: String, string: "PONG"}
+}
+
+func echo(v *Value) *Value {
+	args := v.Array[1:]
+	fmt.Println(args)
+	if len(args) != 1 {
+		return &Value{Type: Error, err: "ERR Invalid number of arguments for 'GET'"}
+	}
+	name := args[0].bulk
+
+	val, _ := DB[name]
+	fmt.Println("Assigned Value: ", val)
+	return &Value{Type: Bulk, bulk: name}
 }
