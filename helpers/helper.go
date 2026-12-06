@@ -25,6 +25,7 @@ const (
 	String  ValueType = "+"
 	Integer ValueType = ":"
 	Error   ValueType = "-"
+	Null    ValueType = "_"
 )
 
 type Value struct {
@@ -84,23 +85,23 @@ func (v *Value) readBulk(r *bufio.Reader) (Value, error) {
 	return Value{Type: Bulk, bulk: string(bulkBuff[:n])}, nil
 }
 
-func (v *Value) Reply(args []Value) string {
-	if len(args) == 0 {
-		return "-ERR no arguments provided\r\n"
-	}
-	switch strings.ToLower(args[0].bulk) {
-	case "ping":
-		return "+PONG\r\n"
-	case "echo":
-		if len(args) < 2 {
-			return "-ERR wrong number of arguments for 'echo'\r\n"
-		}
-		msg := args[1].bulk
-		return "+" + msg + "\r\n"
-	default:
-		return "-ERR unknown command\r\n"
-	}
-}
+// func (v *Value) Reply(args []Value) string {
+// 	if len(args) == 0 {
+// 		return "-ERR no arguments provided\r\n"
+// 	}
+// 	switch strings.ToLower(args[0].bulk) {
+// 	case "ping":
+// 		return "+PONG\r\n"
+// 	case "echo":
+// 		if len(args) < 2 {
+// 			return "-ERR wrong number of arguments for 'echo'\r\n"
+// 		}
+// 		msg := args[1].bulk
+// 		return "+" + msg + "\r\n"
+// 	default:
+// 		return "-ERR unknown command\r\n"
+// 	}
+// }
 
 type Handler func(*Value) *Value
 
@@ -120,6 +121,7 @@ func Handle(conn net.Conn, v *Value) {
 	handler, ok := Handlers[cmd]
 	if !ok {
 		fmt.Println("Invalid command ", cmd)
+		NewWriter(conn).Write(&Value{Type: Error, err: "ERR unknown command '" + cmd + "'"})
 		return
 	}
 	reply := handler(v)
@@ -146,6 +148,8 @@ func (w *Writer) Write(v *Value) {
 		reply = "+" + v.string + "\r\n"
 	case Error:
 		reply = "-" + v.err + "\r\n"
+	case Null:
+		reply = "$-1\r\n"
 	case Bulk:
 		reply = "$" + strconv.Itoa(len(v.bulk)) + "\r\n" + v.bulk + "\r\n"
 	case Integer:
@@ -155,6 +159,9 @@ func (w *Writer) Write(v *Value) {
 		_, _ = w.writer.Write([]byte(reply))
 		for i := range v.Array {
 			w.Write(&v.Array[i])
+		}
+		if flusher, ok := w.writer.(interface{ Flush() error }); ok {
+			_ = flusher.Flush()
 		}
 		return
 	default:
@@ -174,9 +181,13 @@ func get(v *Value) *Value {
 	name := args[0].bulk
 
 	dbMU.RLock()
-	val, _ := DB[name]
+	// val, _ := DB[name]
+	val, ok := DB[name]
 	dbMU.RUnlock()
-	fmt.Println("Assigned Value: ", val)
+
+	if !ok {
+		return &Value{Type: Null}
+	}
 	return &Value{Type: Bulk, bulk: val}
 }
 
@@ -186,7 +197,8 @@ func command(v *Value) *Value {
 
 func set(v *Value) *Value {
 	args := v.Array[1:]
-	if len(args) > 2 {
+	// if len(args) > 2 {
+	if len(args) != 2 {
 		return &Value{Type: Error, err: "ERR Invalid number of arguments for method 'SET'"}
 	}
 
@@ -216,11 +228,14 @@ func echo(v *Value) *Value {
 	args := v.Array[1:]
 	fmt.Println(args)
 	if len(args) != 1 {
-		return &Value{Type: Error, err: "ERR Invalid number of arguments for 'GET'"}
+		// return &Value{Type: Error, err: "ERR Invalid number of arguments for 'GET'"}
+		return &Value{Type: Error, err: "ERR Invalid number of arguments for 'ECHO'"}
 	}
 	name := args[0].bulk
 
+	dbMU.RLock()
 	val, _ := DB[name]
+	dbMU.RUnlock()
 	fmt.Println("Assigned Value: ", val)
 	return &Value{Type: Bulk, bulk: name}
 }
