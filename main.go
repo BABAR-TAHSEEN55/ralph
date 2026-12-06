@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 
 	"github.com/BABAR-TAHSEEN55/ralph/helpers"
@@ -30,8 +31,10 @@ func handle(conn net.Conn) {
 func main() {
 
 	l, err := net.Listen("tcp", ":6379")
+	slog.Info("listening on :6379")
 	if err != nil {
-		panic(err)
+		slog.Error("failed to listen", "error", err)
+		return
 	}
 	defer l.Close()
 
