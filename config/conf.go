@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bufio"
@@ -9,9 +9,9 @@ import (
 )
 
 type Config struct {
-	dirName     string
-	rdb         []RDBSnapshot
-	rdbFileName string
+	DirName     string
+	Rdb         []RDBSnapshot
+	RdbFileName string
 	AOFEnabled  bool
 	AOFFileName string
 	AOFSync     FsyncMode
@@ -31,16 +31,16 @@ const (
 // NewConfig returns the defaults: RDB on, AOF off.
 func NewConfig() *Config {
 	return &Config{
-		dirName:     ".",
-		rdb:         []RDBSnapshot{{Sec: 900, KeysChanged: 1}, {Sec: 300, KeysChanged: 10}},
-		rdbFileName: "backup.rdb",
+		DirName:     ".",
+		Rdb:         []RDBSnapshot{{Sec: 900, KeysChanged: 1}, {Sec: 300, KeysChanged: 10}},
+		RdbFileName: "backup.rdb",
 		AOFEnabled:  false,
 		AOFFileName: "appendonly.aof",
 		AOFSync:     Everysec,
 	}
 }
 
-func readConf(fn string) *Config {
+func ReadConf(fn string) *Config {
 	// Overriding the defaults
 	conf := NewConfig()
 	f, err := os.Open(fn)
@@ -51,8 +51,8 @@ func readConf(fn string) *Config {
 	defer f.Close()
 
 	// Save rules from the file replace the default ones instead of adding to them
-	defaultRules := conf.rdb
-	conf.rdb = nil
+	defaultRules := conf.Rdb
+	conf.Rdb = nil
 
 	s := bufio.NewScanner(f)
 	for s.Scan() {
@@ -62,11 +62,11 @@ func readConf(fn string) *Config {
 		fmt.Printf("Error reading %s: %s\n", fn, err)
 	}
 
-	if len(conf.rdb) == 0 {
-		conf.rdb = defaultRules
+	if len(conf.Rdb) == 0 {
+		conf.Rdb = defaultRules
 	}
-	if err := os.MkdirAll(conf.dirName, 0755); err != nil {
-		fmt.Printf("Cannot create %s: %s\n", conf.dirName, err)
+	if err := os.MkdirAll(conf.DirName, 0755); err != nil {
+		fmt.Printf("Cannot create %s: %s\n", conf.DirName, err)
 	}
 	return conf
 }
@@ -80,7 +80,7 @@ func parseLine(l string, conf *Config) {
 	cmd := strings.ToLower(args[0]) // Gonna grab the first key , i.e:= dir etc
 	switch cmd {
 	case "dir":
-		conf.dirName = args[1]
+		conf.DirName = args[1]
 
 	case "save":
 		if len(args) < 3 {
@@ -102,10 +102,10 @@ func parseLine(l string, conf *Config) {
 			Sec:         secs,
 			KeysChanged: keysChanged,
 		}
-		conf.rdb = append(conf.rdb, snapshot)
+		conf.Rdb = append(conf.Rdb, snapshot)
 
 	case "dbfilename":
-		conf.rdbFileName = args[1]
+		conf.RdbFileName = args[1]
 	case "appendfilename":
 		conf.AOFFileName = args[1]
 	case "appendfsync":

@@ -1,4 +1,4 @@
-package helpers
+package main
 
 import (
 	"bufio"
@@ -103,7 +103,15 @@ func (v *Value) readBulk(r *bufio.Reader) (Value, error) {
 // 	}
 // }
 
-type Handler func(*Value) *Value
+// Command returns the upper-cased command name, e.g. "SET".
+func (v *Value) Command() string {
+	if len(v.Array) == 0 {
+		return ""
+	}
+	return strings.ToUpper(v.Array[0].bulk)
+}
+
+type Handler func(*Value, *GlobalAppState) *Value
 
 var Handlers = map[string]Handler{
 	"GET":     get,
@@ -113,20 +121,20 @@ var Handlers = map[string]Handler{
 	"ECHO":    echo,
 }
 
-func Handle(conn net.Conn, v *Value) {
+func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
 	if v == nil || len(v.Array) == 0 {
-		return
+		return &Value{Type: Error, err: "ERR Invalid arguments"}
 	}
-	cmd := strings.ToUpper(v.Array[0].bulk)
+	cmd := v.Command()
 	handler, ok := Handlers[cmd]
 	if !ok {
 		fmt.Println("Invalid command ", cmd)
 		NewWriter(conn).Write(&Value{Type: Error, err: "ERR unknown command '" + cmd + "'"})
-		return
+		return &Value{Type: Error, err: "ERR Invalid arguments"}
 	}
-	reply := handler(v)
-	w := NewWriter(conn)
-	w.Write(reply)
+	reply := handler(v, state)
+	NewWriter(conn).Write(reply)
+	return reply
 
 }
 
@@ -173,7 +181,7 @@ func (w *Writer) Write(v *Value) {
 	}
 }
 
-func get(v *Value) *Value {
+func get(v *Value, state *GlobalAppState) *Value {
 	args := v.Array[1:]
 	if len(args) != 1 {
 		return &Value{Type: Error, err: "ERR Invalid number of arguments for 'GET'"}
@@ -183,6 +191,7 @@ func get(v *Value) *Value {
 	dbMU.RLock()
 	// val, _ := DB[name]
 	val, ok := DB[name]
+
 	dbMU.RUnlock()
 
 	if !ok {
@@ -191,11 +200,11 @@ func get(v *Value) *Value {
 	return &Value{Type: Bulk, bulk: val}
 }
 
-func command(v *Value) *Value {
+func command(v *Value, _ *GlobalAppState) *Value {
 	return &Value{Type: String, string: "OK"}
 }
 
-func set(v *Value) *Value {
+func set(v *Value, state *GlobalAppState) *Value {
 	args := v.Array[1:]
 	// if len(args) > 2 {
 	if len(args) != 2 {
@@ -207,12 +216,16 @@ func set(v *Value) *Value {
 
 	dbMU.Lock()
 	DB[key] = val
+	// Written while dbMU is held so the AOF keeps the same order as the DB updates
+	if state.aof != nil && state.aof.w != nil {
+		state.aof.w.Write(v)
+	}
 	dbMU.Unlock()
 
 	return &Value{Type: String, string: "OK"}
 }
 
-func ping(v *Value) *Value {
+func ping(v *Value, _ *GlobalAppState) *Value {
 	// 	args := v.Array[1:]
 	// 	fmt.Println("DEBUG", args)
 	// 	if len(args) != 1 {
@@ -224,7 +237,7 @@ func ping(v *Value) *Value {
 	return &Value{Type: String, string: "PONG"}
 }
 
-func echo(v *Value) *Value {
+func echo(v *Value, _ *GlobalAppState) *Value {
 	args := v.Array[1:]
 	fmt.Println(args)
 	if len(args) != 1 {
