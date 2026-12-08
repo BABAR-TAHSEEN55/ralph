@@ -11,6 +11,7 @@ import (
 )
 
 func handle(conn net.Conn) {
+
 	defer conn.Close()
 
 	r := bufio.NewReader(conn)
@@ -32,7 +33,9 @@ func handle(conn net.Conn) {
 }
 
 func main() {
+	slog.Info("Reading Conf file...")
 
+	readConf("./redis.conf")
 	l, err := net.Listen("tcp", ":6379")
 	slog.Info("listening on :6379")
 	if err != nil {
