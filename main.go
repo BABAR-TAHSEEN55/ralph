@@ -39,6 +39,13 @@ func main() {
 
 	conf := config.ReadConf("./redis.conf")
 	state := NewGlobalAppState(conf)
+
+	if conf.AOFEnabled {
+		slog.Info("Syncing AOF records...")
+		state.aof.Sync()
+
+	}
+
 	l, err := net.Listen("tcp", ":6379")
 	slog.Info("listening on :6379")
 	if err != nil {

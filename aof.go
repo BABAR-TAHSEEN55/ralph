@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path"
 	"sync"
@@ -29,4 +32,22 @@ func NewAOF(conf *config.Config) *Aof {
 	aof.w = NewWriter(f)
 	aof.f = f
 	return &aof
+}
+func (aof *Aof) Sync() error {
+	r := bufio.NewReader(aof.f)
+	blankState := &GlobalAppState{config: aof.config} // aof nil, so replay doesn't re-append
+	for {
+		v := Value{Type: Array}
+		err := v.ReadArray(r)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			slog.Error("reading AOF records", "error", err)
+			return err
+		}
+		if handler, ok := Handlers[v.Command()]; ok {
+			handler(&v, blankState)
+		}
+	}
 }
