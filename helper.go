@@ -121,6 +121,7 @@ var Handlers = map[string]Handler{
 	"SET":     set,
 	"PING":    ping,
 	"ECHO":    echo,
+	"DEL":  del,
 }
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
@@ -224,6 +225,29 @@ func command(v *Value, _ *GlobalAppState) *Value {
 	return &Value{Type: String, string: "OK"}
 }
 
+func del(v *Value, state *GlobalAppState) *Value {
+	args := v.Array[1:]
+
+	if len(args) < 1 {
+		return &Value{Type: Error, err: "ERR Invalid number of arguments for method 'DELETE'"}
+	}
+	dbMU.Lock()
+	defer dbMU.Unlock()
+	var n int
+
+	for _, args := range args {
+		key := args.bulk
+		_, ok := DB[key]
+
+		delete(DB, key)
+		if ok {
+			n++
+		}
+
+	}
+	return &Value{Type: Integer, integer: n}
+
+}
 func set(v *Value, state *GlobalAppState) *Value {
 	args := v.Array[1:]
 	// if len(args) > 2 {
@@ -250,6 +274,10 @@ func set(v *Value, state *GlobalAppState) *Value {
 
 		}
 	}
+
+	if len(state.config.Rdb) > 0 {
+		IncrRDBTrackers()
+	}
 	dbMU.Unlock()
 
 	return &Value{Type: String, string: "OK"}
@@ -266,6 +294,7 @@ func ping(v *Value, _ *GlobalAppState) *Value {
 	// 	_, _ = DB[name]
 	return &Value{Type: String, string: "PONG"}
 }
+
 
 func echo(v *Value, _ *GlobalAppState) *Value {
 	args := v.Array[1:]

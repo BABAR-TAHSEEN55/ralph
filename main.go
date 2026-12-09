@@ -45,6 +45,11 @@ func main() {
 		state.aof.Sync()
 
 	}
+	if len(conf.Rdb) > 0 {
+
+		slog.Info("Syncing RDB...")
+		SyncRDB(conf)
+	}
 
 	l, err := net.Listen("tcp", ":6379")
 	slog.Info("listening on :6379")
@@ -77,6 +82,10 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	}
 	// }
 
+	if len(conf.Rdb) > 0 {
+		InitRDBTracking(conf)
+
+	}
 	if conf.AOFEnabled && conf.AOFSync == config.Everysec {
 		go func() {
 			t := time.NewTicker(time.Second)
@@ -93,3 +102,5 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	}
 	return &state
 }
+
+//TODO:  IMPELMENT Exists, KEYS commands
