@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"time"
 
 	"github.com/BABAR-TAHSEEN55/ralph/config"
 )
@@ -66,6 +67,22 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	}
 	if conf.AOFEnabled {
 		state.aof = NewAOF(conf)
+	}
+	// }
+
+	if conf.AOFEnabled && conf.AOFSync == config.Everysec {
+		go func() {
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			for range t.C {
+				dbMU.Lock()
+				if err := state.aof.w.Flush(); err != nil {
+					slog.Error("AOF flush failed", "error", err)
+				}
+				dbMU.Unlock()
+			}
+		}()
+
 	}
 	return &state
 }

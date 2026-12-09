@@ -9,6 +9,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
+
+	"github.com/BABAR-TAHSEEN55/ralph/config"
 )
 
 type ValueType string
@@ -123,17 +125,27 @@ var Handlers = map[string]Handler{
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
 	if v == nil || len(v.Array) == 0 {
-		return &Value{Type: Error, err: "ERR Invalid arguments"}
+		errReply := &Value{Type: Error, err: "ERR Invalid arguments"}
+		w := NewWriter(conn)
+		w.Write(errReply)
+		_ = w.Flush()
+		return errReply
 	}
 	cmd := v.Command()
 	handler, ok := Handlers[cmd]
 	if !ok {
 		fmt.Println("Invalid command ", cmd)
-		NewWriter(conn).Write(&Value{Type: Error, err: "ERR unknown command '" + cmd + "'"})
+		// NewWriter(conn).Write(&Value{Type: Error, err: "ERR unknown command '" + cmd + "'"})
+		w := NewWriter(conn)
+		w.Write(&Value{Type: Error, err: "ERR unknown command " + cmd})
+		_ = w.Flush()
 		return &Value{Type: Error, err: "ERR Invalid arguments"}
 	}
 	reply := handler(v, state)
-	NewWriter(conn).Write(reply)
+	// NewWriter(conn).Write(reply)
+	w := NewWriter(conn)
+	w.Write(reply)
+	_ = w.Flush()
 	return reply
 
 }
@@ -168,17 +180,25 @@ func (w *Writer) Write(v *Value) {
 		for i := range v.Array {
 			w.Write(&v.Array[i])
 		}
-		if flusher, ok := w.writer.(interface{ Flush() error }); ok {
-			_ = flusher.Flush()
-		}
+		// if flusher, ok := w.writer.(interface{ Flush() error }); ok {
+		// 	_ = flusher.Flush()
+		// }
 		return
 	default:
 		reply = "-ERR unknown type\r\n"
 	}
 	_, _ = w.writer.Write([]byte(reply))
+	// if flusher, ok := w.writer.(interface{ Flush() error }); ok {
+	// 	_ = flusher.Flush()
+	// }
+}
+
+func (w *Writer) Flush() error {
 	if flusher, ok := w.writer.(interface{ Flush() error }); ok {
-		_ = flusher.Flush()
+		return flusher.Flush()
 	}
+	return nil
+
 }
 
 func get(v *Value, state *GlobalAppState) *Value {
@@ -219,6 +239,16 @@ func set(v *Value, state *GlobalAppState) *Value {
 	// Written while dbMU is held so the AOF keeps the same order as the DB updates
 	if state.aof != nil && state.aof.w != nil {
 		state.aof.w.Write(v)
+		// Write no longer flushes, so push the buffered AOF entry to the file
+		// if err := state.aof.w.Flush(); err != nil {
+		// 	fmt.Println("AOF flush error:", err)
+		// }
+		if state.aof.config.AOFSync == config.Always {
+			if err := state.aof.w.Flush(); err != nil {
+				fmt.Println("AOF flush error:", err)
+			}
+
+		}
 	}
 	dbMU.Unlock()
 
