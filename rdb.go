@@ -28,8 +28,8 @@ func NewSnapShotTracker(rdb *config.RDBSnapshot) *SnapShotTracker {
 
 var trackers = []*SnapShotTracker{}
 
-func InitRDBTracking(conf *config.Config) {
-	for _, rdb := range conf.Rdb {
+func InitRDBTracking(state *GlobalAppState) {
+	for _, rdb := range state.config.Rdb {
 		tracker := NewSnapShotTracker(&rdb)
 		// We will have more than 2 tracking that's why global management
 		trackers = append(trackers, tracker)
@@ -40,7 +40,7 @@ func InitRDBTracking(conf *config.Config) {
 			for range tracker.timeLapsed.C {
 				slog.Info("RDB check", "keys_changed", tracker.keys, "keys_required", tracker.rdb.KeysChanged)
 				if tracker.keys >= tracker.rdb.KeysChanged {
-					SaveRDB(conf)
+					SaveRDB(state)
 				}
 				tracker.keys = 0
 			}
@@ -56,16 +56,25 @@ func IncrRDBTrackers() {
 	}
 }
 
-func SaveRDB(conf *config.Config) {
-	fp := path.Join(conf.DirName, conf.RdbFileName)
-	f, err := os.OpenFile(fp, os.O_CREATE|os.O_WRONLY, 0644)
+func SaveRDB(state *GlobalAppState) {
+	fp := path.Join(state.config.DirName, state.config.RdbFileName)
+	// Trunc is used here as we have to cut down the filze to 0 bytes if in case it already exists before
+	f, err := os.OpenFile(fp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		slog.Error("Error while opening RDB file", "error", err)
 		return
 	}
 	defer f.Close()
 
-	err = gob.NewEncoder(f).Encode(DB)
+	slog.Info("Saving file to RDB file...")
+	if state.bgSaveRunning {
+		err = gob.NewEncoder(f).Encode(&state.dbCopy)
+	} else {
+
+		dbMU.RLock()
+		err = gob.NewEncoder(f).Encode(&state.dbCopy)
+		defer dbMU.Unlock()
+	}
 	if err != nil {
 		slog.Error("Error while converting to GOB Binary Format", "error", err)
 		return
@@ -73,12 +82,13 @@ func SaveRDB(conf *config.Config) {
 	slog.Info("Saved RDB file ")
 
 }
+
 func SyncRDB(conf *config.Config) error {
 	fp := path.Join(conf.DirName, conf.RdbFileName)
 	f, err := os.Open(fp)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil // first run
+			return nil
 		}
 		return err
 	}

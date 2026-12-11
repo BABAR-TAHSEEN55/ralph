@@ -69,8 +69,10 @@ func main() {
 }
 
 type GlobalAppState struct {
-	config *config.Config
-	aof    *Aof
+	config        *config.Config
+	aof           *Aof
+	bgSaveRunning bool
+	dbCopy        map[string]string /// This is gonne behave like the child proces
 }
 
 func NewGlobalAppState(conf *config.Config) *GlobalAppState {

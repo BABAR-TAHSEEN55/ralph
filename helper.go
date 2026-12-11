@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 
 	"net"
@@ -121,7 +122,9 @@ var Handlers = map[string]Handler{
 	"SET":     set,
 	"PING":    ping,
 	"ECHO":    echo,
-	"DEL":  del,
+	"DEL":     del,
+	"save":    save,
+	"bgsave":  bgSave,
 }
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
@@ -295,7 +298,6 @@ func ping(v *Value, _ *GlobalAppState) *Value {
 	return &Value{Type: String, string: "PONG"}
 }
 
-
 func echo(v *Value, _ *GlobalAppState) *Value {
 	args := v.Array[1:]
 	fmt.Println(args)
@@ -311,3 +313,38 @@ func echo(v *Value, _ *GlobalAppState) *Value {
 	fmt.Println("Assigned Value: ", val)
 	return &Value{Type: Bulk, bulk: name}
 }
+
+// This just reads and save alltogether regardeless of shit
+func save(v *Value, state *GlobalAppState) *Value {
+	SaveRDB(state)
+	return &Value{Type: String, string: "OK"}
+}
+
+//TODO: Use channels and make your redis actually single threaded a setting or something that does this would be cool
+
+func BGSave(v *Value, state *GlobalAppState) *Value {
+	dbMU.Lock()
+	defer dbMU.Unlock()
+	if state.bgSaveRunning {
+		defer dbMU.Unlock()
+		return &Value{Type: Error, err: "ERR background saving already in progres..."}
+	}
+	c := make(map[string]string, len(DB))
+	maps.Copy(c, DB)
+	state.bgSaveRunning = true
+	state.dbCopy = c
+
+	go func() {
+		defer func() {
+			dbMU.Lock()
+			state.bgSaveRunning = false
+			state.dbCopy = nil
+			defer dbMU.Unlock()
+		}()
+		SaveRDB(state)
+
+	}()
+
+	return &Value{}
+}
+//TODO: Check the Data race condition 
