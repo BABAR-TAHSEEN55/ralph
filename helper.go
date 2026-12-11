@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"sync"
 
@@ -123,8 +124,10 @@ var Handlers = map[string]Handler{
 	"PING":    ping,
 	"ECHO":    echo,
 	"DEL":     del,
-	"save":    save,
-	"bgsave":  bgSave,
+	"SAVE":    save,
+	"BGSAVE":  bgSave,
+	"DBSIZE":  dbsize,
+	"FLUSHDB": FlushDB,
 }
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
@@ -314,37 +317,61 @@ func echo(v *Value, _ *GlobalAppState) *Value {
 	return &Value{Type: Bulk, bulk: name}
 }
 
-// This just reads and save alltogether regardeless of shit
+// SAVE: blocks writers while the live DB is written to disk
 func save(v *Value, state *GlobalAppState) *Value {
-	SaveRDB(state)
+	dbMU.RLock()
+	err := SaveRDB(state, DB)
+	dbMU.RUnlock()
+	if err != nil {
+		return &Value{Type: Error, err: "ERR " + err.Error()}
+	}
 	return &Value{Type: String, string: "OK"}
 }
 
 //TODO: Use channels and make your redis actually single threaded a setting or something that does this would be cool
 
-func BGSave(v *Value, state *GlobalAppState) *Value {
+func bgSave(v *Value, state *GlobalAppState) *Value {
 	dbMU.Lock()
-	defer dbMU.Unlock()
 	if state.bgSaveRunning {
-		defer dbMU.Unlock()
-		return &Value{Type: Error, err: "ERR background saving already in progres..."}
+		dbMU.Unlock()
+		return &Value{Type: Error, err: "ERR Background save already in progress"}
 	}
-	c := make(map[string]string, len(DB))
-	maps.Copy(c, DB)
 	state.bgSaveRunning = true
-	state.dbCopy = c
+	snapshot := maps.Clone(DB)
+	slog.Info("Cloning is successful", snapshot)
+	dbMU.Unlock()
 
 	go func() {
-		defer func() {
-			dbMU.Lock()
-			state.bgSaveRunning = false
-			state.dbCopy = nil
-			defer dbMU.Unlock()
-		}()
-		SaveRDB(state)
-
+		if err := SaveRDB(state, snapshot); err != nil {
+			slog.Error("BGSAVE failed", "error", err)
+		}
+		dbMU.Lock()
+		state.bgSaveRunning = false
+		// state.dbCopy = nil
+		snapshot = nil
+		dbMU.Unlock()
 	}()
 
-	return &Value{}
+	return &Value{Type: String, string: "Background saving started"}
 }
-//TODO: Check the Data race condition 
+
+func dbsize(v *Value, state *GlobalAppState) *Value {
+	if len(v.Array) != 1 {
+		return &Value{Type: Error, err: "ERR wrong number of arguments for 'DBSIZE'"}
+	}
+	dbMU.RLock()
+	size := len(DB)
+	defer dbMU.RUnlock()
+
+	slog.Info("dbsize", "keys", size)
+	return &Value{Type: Integer, integer: size}
+}
+
+func FlushDB(v *Value, state *GlobalAppState) *Value {
+	dbMU.Lock()
+	defer dbMU.Unlock()
+	DB = map[string]string{}
+	return &Value{Type: String, string: "OK"}
+}
+
+//TODO: Check the Data race condition

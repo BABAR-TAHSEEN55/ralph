@@ -121,3 +121,4 @@ func parseLine(l string, conf *Config) {
 	}
 
 }
+//TODO: : Learn about COW

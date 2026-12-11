@@ -85,7 +85,7 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	// }
 
 	if len(conf.Rdb) > 0 {
-		InitRDBTracking(conf)
+		InitRDBTracking(&state)
 
 	}
 	if conf.AOFEnabled && conf.AOFSync == config.Everysec {

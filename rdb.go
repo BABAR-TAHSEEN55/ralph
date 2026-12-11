@@ -38,11 +38,16 @@ func InitRDBTracking(state *GlobalAppState) {
 			defer tracker.timeLapsed.Stop()
 
 			for range tracker.timeLapsed.C {
-				slog.Info("RDB check", "keys_changed", tracker.keys, "keys_required", tracker.rdb.KeysChanged)
-				if tracker.keys >= tracker.rdb.KeysChanged {
-					SaveRDB(state)
-				}
+				// keys is incremented by set() under dbMU, so read/reset it under dbMU too
+				dbMU.Lock()
+				changed := tracker.keys
 				tracker.keys = 0
+				dbMU.Unlock()
+
+				slog.Info("RDB check", "keys_changed", changed, "keys_required", tracker.rdb.KeysChanged)
+				if changed >= tracker.rdb.KeysChanged {
+					bgSave(nil, state)
+				}
 			}
 
 		}()
@@ -56,31 +61,32 @@ func IncrRDBTrackers() {
 	}
 }
 
-func SaveRDB(state *GlobalAppState) {
+// SaveRDB writes data to the RDB file. The caller decides what data is
+// (live DB under a lock for SAVE, or a snapshot for BGSAVE).
+// It writes to a temp file and renames it, so a crash mid-write keeps the old snapshot.
+func SaveRDB(state *GlobalAppState, data map[string]string) error {
 	fp := path.Join(state.config.DirName, state.config.RdbFileName)
-	// Trunc is used here as we have to cut down the filze to 0 bytes if in case it already exists before
-	f, err := os.OpenFile(fp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	tmp := fp + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		slog.Error("Error while opening RDB file", "error", err)
-		return
+		return err
 	}
-	defer f.Close()
 
 	slog.Info("Saving file to RDB file...")
-	if state.bgSaveRunning {
-		err = gob.NewEncoder(f).Encode(&state.dbCopy)
-	} else {
-
-		dbMU.RLock()
-		err = gob.NewEncoder(f).Encode(&state.dbCopy)
-		defer dbMU.Unlock()
-	}
-	if err != nil {
+	if err := gob.NewEncoder(f).Encode(data); err != nil {
+		f.Close()
 		slog.Error("Error while converting to GOB Binary Format", "error", err)
-		return
+		return err
 	}
-	slog.Info("Saved RDB file ")
-
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, fp); err != nil {
+		return err
+	}
+	slog.Info("Saved RDB file")
+	return nil
 }
 
 func SyncRDB(conf *config.Config) error {
