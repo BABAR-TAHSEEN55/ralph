@@ -120,14 +120,6 @@ The server listens on `:6379` and reads `./redis.conf`, so start it from the rep
 
 The `redis.conf` in this repository uses `data/` as `dir` and turns the AOF on.
 
-## Known limitations
-
-- A transaction started by one client also queues commands from other clients.
-- Only `SET` is written to the AOF, so `DEL`, `EXPIRE` and `FLUSHDB` are lost when it is replayed.
-- The RDB is loaded after the AOF and can overwrite newer values.
-- `BGREWRITEAOF` crashes the server when the AOF is off.
-- Nothing is flushed on shutdown, so stopping the server can lose recent AOF writes.
-
 ## License
 
 [MIT](LICENSE)
