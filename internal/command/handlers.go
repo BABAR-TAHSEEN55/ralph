@@ -149,7 +149,7 @@ func bgSave(v *resp.Value, state *GlobalAppState) *resp.Value {
 	}
 	state.bgSaveRunning = true
 	snapshot := maps.Clone(store.DB.Store)
-	slog.Info("Cloning is successful", snapshot)
+	slog.Info("Cloning is successful", "keys", len(snapshot))
 	store.DB.Mu.Unlock()
 
 	go func() {
@@ -252,7 +252,7 @@ func bgrewriteAOF(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "Background compaction started!"}
 }
 
-//TODO: Write eviction policies
+// TODO: Write eviction policies
 func evictKeys(v *resp.Value, state *GlobalAppState) {}
 
 //TODO: Check the Data race condition
