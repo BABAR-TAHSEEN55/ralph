@@ -1,4 +1,4 @@
-package main
+package persistence
 
 import (
 	"bufio"
@@ -10,35 +10,37 @@ import (
 	"path"
 	"sync"
 
-	"github.com/BABAR-TAHSEEN55/ralph/config"
+	"github.com/BABAR-TAHSEEN55/ralph/internal/config"
+	"github.com/BABAR-TAHSEEN55/ralph/internal/resp"
+	"github.com/BABAR-TAHSEEN55/ralph/internal/store"
 )
 
 type Aof struct {
-	w      *Writer
+	W      *resp.Writer
 	f      *os.File
-	config *config.Config
+	Config *config.Config
 	mu     sync.Mutex
 }
 
 // Gonna read the redis.conf file
 
 func NewAOF(conf *config.Config) *Aof {
-	aof := Aof{config: conf}
-	fj := path.Join(aof.config.DirName, aof.config.AOFFileName)
+	aof := Aof{Config: conf}
+	fj := path.Join(aof.Config.DirName, aof.Config.AOFFileName)
 	f, err := os.OpenFile(fj, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0644)
 	if err != nil {
 		fmt.Printf("Unable to save contents due to %s", err)
 		return &aof
 	}
-	aof.w = NewWriter(f)
+	aof.W = resp.NewWriter(f)
 	aof.f = f
 	return &aof
 }
-func (aof *Aof) Sync() error {
+
+func (aof *Aof) Sync(apply func(*resp.Value)) error {
 	r := bufio.NewReader(aof.f)
-	blankState := &GlobalAppState{config: aof.config} // aof nil, so replay doesn't re-append
 	for {
-		v := Value{Type: Array}
+		v := resp.Value{Type: resp.Array}
 		err := v.ReadArray(r)
 		if err == io.EOF {
 			return nil
@@ -47,15 +49,14 @@ func (aof *Aof) Sync() error {
 			slog.Error("reading AOF records", "error", err)
 			return err
 		}
-		if handler, ok := Handlers[v.Command()]; ok {
-			handler(&v, blankState)
-		}
+		apply(&v)
 	}
 }
-func (aof *Aof) rewrite(cp map[string]*Key) error {
+
+func (aof *Aof) Rewrite(cp map[string]*store.Key) error {
 	var buffer bytes.Buffer
 
-	aof.w = NewWriter(&buffer)
+	aof.W = resp.NewWriter(&buffer)
 
 	if err := aof.f.Truncate(0); err != nil {
 		return nil
@@ -64,13 +65,13 @@ func (aof *Aof) rewrite(cp map[string]*Key) error {
 		return nil
 	}
 
-	fwriter := NewWriter(aof.f)
+	fwriter := resp.NewWriter(aof.f)
 	for k, v := range cp {
-		cmdVal := Value{Type: Bulk, bulk: "SET"}
-		keyVal := Value{Type: Bulk, bulk: k}
-		valVal := Value{Type: Bulk, bulk: v.V}
+		cmdVal := resp.Value{Type: resp.Bulk, Bulk: "SET"}
+		keyVal := resp.Value{Type: resp.Bulk, Bulk: k}
+		valVal := resp.Value{Type: resp.Bulk, Bulk: v.V}
 
-		arr := Value{Type: Array, Array: []Value{cmdVal, keyVal, valVal}}
+		arr := resp.Value{Type: resp.Array, Array: []resp.Value{cmdVal, keyVal, valVal}}
 		fwriter.Write(&arr)
 	}
 	// time.Sleep(5 * time.Second) // Stimultin delay to check if the temp buffer writes back
@@ -82,7 +83,7 @@ func (aof *Aof) rewrite(cp map[string]*Key) error {
 		return err
 	}
 	// Future AOF appends will be now again redirected to the correct file instead of the buffer
-	aof.w = NewWriter(aof.f)
+	aof.W = resp.NewWriter(aof.f)
 	return nil
 }
 

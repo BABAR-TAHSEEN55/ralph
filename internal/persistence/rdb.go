@@ -1,4 +1,4 @@
-package main
+package persistence
 
 import (
 	"encoding/gob"
@@ -8,7 +8,8 @@ import (
 	"path"
 	"time"
 
-	"github.com/BABAR-TAHSEEN55/ralph/config"
+	"github.com/BABAR-TAHSEEN55/ralph/internal/config"
+	"github.com/BABAR-TAHSEEN55/ralph/internal/store"
 )
 
 type SnapShotTracker struct {
@@ -28,8 +29,8 @@ func NewSnapShotTracker(rdb *config.RDBSnapshot) *SnapShotTracker {
 
 var trackers = []*SnapShotTracker{}
 
-func InitRDBTracking(state *GlobalAppState) {
-	for _, rdb := range state.config.Rdb {
+func InitRDBTracking(rules []config.RDBSnapshot, onDue func()) {
+	for _, rdb := range rules {
 		tracker := NewSnapShotTracker(&rdb)
 		// We will have more than 2 tracking that's why global management
 		trackers = append(trackers, tracker)
@@ -39,14 +40,14 @@ func InitRDBTracking(state *GlobalAppState) {
 
 			for range tracker.timeLapsed.C {
 				// keys is incremented by set() under DB.mu, so read/reset it under DB.mu too
-				DB.mu.Lock()
+				store.DB.Mu.Lock()
 				changed := tracker.keys
 				tracker.keys = 0
-				DB.mu.Unlock()
+				store.DB.Mu.Unlock()
 
 				slog.Info("RDB check", "keys_changed", changed, "keys_required", tracker.rdb.KeysChanged)
 				if changed >= tracker.rdb.KeysChanged {
-					bgSave(nil, state)
+					onDue()
 				}
 			}
 
@@ -64,8 +65,8 @@ func IncrRDBTrackers() {
 // SaveRDB writes data to the RDB file. The caller decides what data is
 // (live DB under a lock for SAVE, or a snapshot for BGSAVE).
 // It writes to a temp file and renames it, so a crash mid-write keeps the old snapshot.
-func SaveRDB(state *GlobalAppState, data map[string]*Key) error {
-	fp := path.Join(state.config.DirName, state.config.RdbFileName)
+func SaveRDB(dir, name string, data map[string]*store.Key) error {
+	fp := path.Join(dir, name)
 	tmp := fp + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
@@ -100,16 +101,16 @@ func SyncRDB(conf *config.Config) error {
 	}
 	defer f.Close()
 
-	DB.mu.Lock()
-	defer DB.mu.Unlock()
-	if err := gob.NewDecoder(f).Decode(&DB.store); err != nil && err != io.EOF {
+	store.DB.Mu.Lock()
+	defer store.DB.Mu.Unlock()
+	if err := gob.NewDecoder(f).Decode(&store.DB.Store); err != nil && err != io.EOF {
 		return err
 	}
 	// Decode wrote straight into the map, so count the total again
-	DB.mem = 0
-	for name, key := range DB.store {
-		DB.mem += key.approxMemUsage(name)
+	store.DB.Mem = 0
+	for name, key := range store.DB.Store {
+		store.DB.Mem += key.ApproxMemUsage(name)
 	}
-	slog.Info("memory", "bytes", DB.mem)
+	slog.Info("memory", "bytes", store.DB.Mem)
 	return nil
 }
