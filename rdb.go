@@ -38,11 +38,11 @@ func InitRDBTracking(state *GlobalAppState) {
 			defer tracker.timeLapsed.Stop()
 
 			for range tracker.timeLapsed.C {
-				// keys is incremented by set() under dbMU, so read/reset it under dbMU too
-				dbMU.Lock()
+				// keys is incremented by set() under DB.mu, so read/reset it under DB.mu too
+				DB.mu.Lock()
 				changed := tracker.keys
 				tracker.keys = 0
-				dbMU.Unlock()
+				DB.mu.Unlock()
 
 				slog.Info("RDB check", "keys_changed", changed, "keys_required", tracker.rdb.KeysChanged)
 				if changed >= tracker.rdb.KeysChanged {
@@ -64,7 +64,7 @@ func IncrRDBTrackers() {
 // SaveRDB writes data to the RDB file. The caller decides what data is
 // (live DB under a lock for SAVE, or a snapshot for BGSAVE).
 // It writes to a temp file and renames it, so a crash mid-write keeps the old snapshot.
-func SaveRDB(state *GlobalAppState, data map[string]string) error {
+func SaveRDB(state *GlobalAppState, data map[string]*Key) error {
 	fp := path.Join(state.config.DirName, state.config.RdbFileName)
 	tmp := fp + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
@@ -100,9 +100,9 @@ func SyncRDB(conf *config.Config) error {
 	}
 	defer f.Close()
 
-	dbMU.Lock()
-	defer dbMU.Unlock()
-	if err := gob.NewDecoder(f).Decode(&DB); err != nil && err != io.EOF {
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
+	if err := gob.NewDecoder(f).Decode(&DB.store); err != nil && err != io.EOF {
 		return err
 	}
 	return nil

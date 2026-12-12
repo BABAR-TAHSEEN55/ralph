@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"sync"
+	"time"
 
 	"net"
 	"strconv"
@@ -16,11 +16,6 @@ import (
 )
 
 type ValueType string
-
-var (
-	DB   = map[string]string{}
-	dbMU sync.RWMutex
-)
 
 // Formats
 const (
@@ -118,16 +113,19 @@ func (v *Value) Command() string {
 type Handler func(*Value, *GlobalAppState) *Value
 
 var Handlers = map[string]Handler{
-	"GET":     get,
-	"COMMAND": command,
-	"SET":     set,
-	"PING":    ping,
-	"ECHO":    echo,
-	"DEL":     del,
-	"SAVE":    save,
-	"BGSAVE":  bgSave,
-	"DBSIZE":  dbsize,
-	"FLUSHDB": FlushDB,
+	"GET":          get,
+	"COMMAND":      command,
+	"SET":          set,
+	"PING":         ping,
+	"ECHO":         echo,
+	"DEL":          del,
+	"SAVE":         save,
+	"BGSAVE":       bgSave,
+	"DBSIZE":       dbsize,
+	"FLUSHDB":      FlushDB,
+	"TTL":          ttl,
+	"EXPIRE":       expire,
+	"BGREWRITEAOF": bgrewriteAOF,
 }
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
@@ -215,16 +213,27 @@ func get(v *Value, state *GlobalAppState) *Value {
 	}
 	name := args[0].bulk
 
-	dbMU.RLock()
-	// val, _ := DB[name]
-	val, ok := DB[name]
-
-	dbMU.RUnlock()
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
+	val, ok := lookup(name)
 
 	if !ok {
 		return &Value{Type: Null}
 	}
-	return &Value{Type: Bulk, bulk: val}
+	return &Value{Type: Bulk, bulk: val.V}
+}
+
+// Helper
+func lookup(name string) (*Key, bool) {
+	key, ok := DB.store[name]
+	if !ok {
+		return nil, false
+	}
+	if !key.Exp.IsZero() && !time.Now().Before(key.Exp) {
+		delete(DB.store, name)
+		return nil, false
+	}
+	return key, true
 }
 
 func command(v *Value, _ *GlobalAppState) *Value {
@@ -237,15 +246,15 @@ func del(v *Value, state *GlobalAppState) *Value {
 	if len(args) < 1 {
 		return &Value{Type: Error, err: "ERR Invalid number of arguments for method 'DELETE'"}
 	}
-	dbMU.Lock()
-	defer dbMU.Unlock()
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
 	var n int
 
 	for _, args := range args {
 		key := args.bulk
-		_, ok := DB[key]
+		_, ok := DB.store[key]
 
-		delete(DB, key)
+		delete(DB.store, key)
 		if ok {
 			n++
 		}
@@ -264,9 +273,9 @@ func set(v *Value, state *GlobalAppState) *Value {
 	key := args[0].bulk
 	val := args[1].bulk
 
-	dbMU.Lock()
-	DB[key] = val
-	// Written while dbMU is held so the AOF keeps the same order as the DB updates
+	DB.mu.Lock()
+	DB.store[key] = &Key{V: val}
+	// Written while DB.mu is held so the AOF keeps the same order as the DB updates
 	if state.aof != nil && state.aof.w != nil {
 		state.aof.w.Write(v)
 		// Write no longer flushes, so push the buffered AOF entry to the file
@@ -284,7 +293,7 @@ func set(v *Value, state *GlobalAppState) *Value {
 	if len(state.config.Rdb) > 0 {
 		IncrRDBTrackers()
 	}
-	dbMU.Unlock()
+	DB.mu.Unlock()
 
 	return &Value{Type: String, string: "OK"}
 }
@@ -297,7 +306,7 @@ func ping(v *Value, _ *GlobalAppState) *Value {
 	// 	}
 	//
 	// 	name := args[0].bulk
-	// 	_, _ = DB[name]
+	// 	_, _ = DB.store[name]
 	return &Value{Type: String, string: "PONG"}
 }
 
@@ -310,18 +319,18 @@ func echo(v *Value, _ *GlobalAppState) *Value {
 	}
 	name := args[0].bulk
 
-	dbMU.RLock()
-	val, _ := DB[name]
-	dbMU.RUnlock()
+	DB.mu.RLock()
+	val, _ := DB.store[name]
+	DB.mu.RUnlock()
 	fmt.Println("Assigned Value: ", val)
 	return &Value{Type: Bulk, bulk: name}
 }
 
 // SAVE: blocks writers while the live DB is written to disk
 func save(v *Value, state *GlobalAppState) *Value {
-	dbMU.RLock()
-	err := SaveRDB(state, DB)
-	dbMU.RUnlock()
+	DB.mu.RLock()
+	err := SaveRDB(state, DB.store)
+	DB.mu.RUnlock()
 	if err != nil {
 		return &Value{Type: Error, err: "ERR " + err.Error()}
 	}
@@ -331,25 +340,25 @@ func save(v *Value, state *GlobalAppState) *Value {
 //TODO: Use channels and make your redis actually single threaded a setting or something that does this would be cool
 
 func bgSave(v *Value, state *GlobalAppState) *Value {
-	dbMU.Lock()
+	DB.mu.Lock()
 	if state.bgSaveRunning {
-		dbMU.Unlock()
+		DB.mu.Unlock()
 		return &Value{Type: Error, err: "ERR Background save already in progress"}
 	}
 	state.bgSaveRunning = true
-	snapshot := maps.Clone(DB)
+	snapshot := maps.Clone(DB.store)
 	slog.Info("Cloning is successful", snapshot)
-	dbMU.Unlock()
+	DB.mu.Unlock()
 
 	go func() {
 		if err := SaveRDB(state, snapshot); err != nil {
 			slog.Error("BGSAVE failed", "error", err)
 		}
-		dbMU.Lock()
+		DB.mu.Lock()
 		state.bgSaveRunning = false
 		// state.dbCopy = nil
 		snapshot = nil
-		dbMU.Unlock()
+		DB.mu.Unlock()
 	}()
 
 	return &Value{Type: String, string: "Background saving started"}
@@ -359,19 +368,85 @@ func dbsize(v *Value, state *GlobalAppState) *Value {
 	if len(v.Array) != 1 {
 		return &Value{Type: Error, err: "ERR wrong number of arguments for 'DBSIZE'"}
 	}
-	dbMU.RLock()
-	size := len(DB)
-	defer dbMU.RUnlock()
+	DB.mu.RLock()
+	size := len(DB.store)
+	defer DB.mu.RUnlock()
 
 	slog.Info("dbsize", "keys", size)
 	return &Value{Type: Integer, integer: size}
 }
 
 func FlushDB(v *Value, state *GlobalAppState) *Value {
-	dbMU.Lock()
-	defer dbMU.Unlock()
-	DB = map[string]string{}
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
+	DB.store = map[string]*Key{}
 	return &Value{Type: String, string: "OK"}
+}
+
+func expire(v *Value, state *GlobalAppState) *Value {
+	args := v.Array[1:]
+	if len(args) != 2 {
+		return &Value{Type: Error, err: "ERR wrong number of arguments for 'EXPIRE'"}
+	}
+	k := args[0].bulk
+
+	expSecs, err := strconv.Atoi(args[1].bulk)
+	if err != nil {
+		return &Value{Type: Error, err: "ERR value is not an integer or out of range"}
+	}
+
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
+	item, ok := lookup(k)
+	if !ok {
+		return &Value{Type: Integer, integer: 0}
+	}
+
+	item.Exp = time.Now().Add(time.Second * time.Duration(expSecs))
+
+	return &Value{Type: Integer, integer: 1}
+}
+
+func ttl(v *Value, state *GlobalAppState) *Value {
+	args := v.Array[1:]
+	if len(args) != 1 {
+		return &Value{Type: Error, err: "ERR wrong number of arguments for 'TTL'"}
+	}
+
+	DB.mu.Lock()
+	defer DB.mu.Unlock()
+	key, ok := lookup(args[0].bulk)
+	if !ok {
+		return &Value{Type: Integer, integer: -2}
+	}
+	if key.Exp.IsZero() {
+		return &Value{Type: Integer, integer: -1}
+	}
+
+	remaining := int(time.Until(key.Exp).Round(time.Second) / time.Second)
+
+	return &Value{Type: Integer, integer: remaining}
+}
+func bgrewriteAOF(v *Value, state *GlobalAppState) *Value {
+	//background work
+	go func() {
+		slog.Info("AOF rewrite started!")
+		DB.mu.Lock()
+
+		cp := make(map[string]*Key)
+		cp = maps.Clone(DB.store)
+		err := state.aof.rewrite(cp)
+		if err != nil {
+			state.lastSavedStatus = SaveFailed
+		}else{
+			
+			state.lastSavedStatus = SaveOK
+		}
+		state.lastSaveTime = time.Now()
+		defer DB.mu.Unlock()
+
+	}()
+	return &Value{Type: String, string: "Background compaction started!"}
 }
 
 //TODO: Check the Data race condition

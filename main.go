@@ -68,11 +68,32 @@ func main() {
 	}
 }
 
+type SaveStatus int
+
+const (
+	SaveNever SaveStatus = iota
+	SaveOK
+	SaveFailed
+)
+
+func (s SaveStatus) String() string {
+	switch s {
+	case SaveOK:
+		return "ok"
+	case SaveFailed:
+		return "err"
+	default:
+		return "never"
+	}
+}
+
 type GlobalAppState struct {
-	config        *config.Config
-	aof           *Aof
-	bgSaveRunning bool
-	dbCopy        map[string]string /// This is gonne behave like the child proces
+	config          *config.Config
+	aof             *Aof
+	bgSaveRunning   bool
+	dbCopy          map[string]string /// This is gonne behave like the child proces
+	lastSaveTime    time.Time
+	lastSavedStatus SaveStatus
 }
 
 func NewGlobalAppState(conf *config.Config) *GlobalAppState {
@@ -93,11 +114,11 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 			t := time.NewTicker(time.Second)
 			defer t.Stop()
 			for range t.C {
-				dbMU.Lock()
+				DB.mu.Lock()
 				if err := state.aof.w.Flush(); err != nil {
 					slog.Error("AOF flush failed", "error", err)
 				}
-				dbMU.Unlock()
+				DB.mu.Unlock()
 			}
 		}()
 
