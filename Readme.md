@@ -5,11 +5,17 @@
 | | | (_| | | |_) | | | |
 |_|  \__,_|_| .__/|_| |_|
             |_|
-```
 
 A small Redis-like key-value server in Go. Speaks RESP, persists with AOF and RDB, no external dependencies.
+```
 
-`Go` `RESP` `In-memory`
+<p align="center">
+  <img alt="Go 1.27.4+" src="https://img.shields.io/badge/Go-1.27.4%2B-00ADD8?logo=go&logoColor=white">
+  <img alt="protocol RESP" src="https://img.shields.io/badge/protocol-RESP-244c5a">
+  <img alt="storage in-memory" src="https://img.shields.io/badge/storage-in--memory-44cc11">
+</p>
+
+---
 
 ## Demo
 
@@ -41,11 +47,14 @@ QUEUED
 
 ## How it works
 
-```
-redis-cli ──TCP──▶ server ──▶ resp ──▶ command ──▶ store
-                                          │
-                                          ▼
-                                     persistence ──▶ data/
+```mermaid
+flowchart LR
+    client([redis-cli]) <-->|RESP over TCP| server
+    server -->|parse| resp
+    server -->|dispatch| command
+    command --> store[(store)]
+    command -->|append / snapshot| persistence
+    persistence <--> disk[(AOF + RDB)]
 ```
 
 - **Connect.** Each client gets its own goroutine, which reads RESP arrays off the socket.
