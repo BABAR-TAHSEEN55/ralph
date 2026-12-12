@@ -94,6 +94,7 @@ type GlobalAppState struct {
 	dbCopy          map[string]string /// This is gonne behave like the child proces
 	lastSaveTime    time.Time
 	lastSavedStatus SaveStatus
+	tx              *Transaction
 }
 
 func NewGlobalAppState(conf *config.Config) *GlobalAppState {

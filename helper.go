@@ -126,6 +126,10 @@ var Handlers = map[string]Handler{
 	"TTL":          ttl,
 	"EXPIRE":       expire,
 	"BGREWRITEAOF": bgrewriteAOF,
+
+	"MULTI":   mutli,
+	"EXEC":    _exec,
+	"DISCARD": discard,
 }
 
 func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
@@ -146,8 +150,17 @@ func Handle(conn net.Conn, v *Value, state *GlobalAppState) *Value {
 		_ = w.Flush()
 		return &Value{Type: Error, err: "ERR Invalid arguments"}
 	}
+	// Inside MULTI, commands are only stored. EXEC runs them later.
+	if state.tx != nil && cmd != "MULTI" && cmd != "EXEC" && cmd != "DISCARD" {
+		state.tx.cmds = append(state.tx.cmds, &TxCommands{V: v, handler: handler})
+		queued := &Value{Type: String, string: "QUEUED"}
+		w := NewWriter(conn)
+		w.Write(queued)
+		_ = w.Flush()
+		return queued
+	}
+
 	reply := handler(v, state)
-	// NewWriter(conn).Write(reply)
 	w := NewWriter(conn)
 	w.Write(reply)
 	_ = w.Flush()
@@ -230,6 +243,7 @@ func lookup(name string) (*Key, bool) {
 		return nil, false
 	}
 	if !key.Exp.IsZero() && !time.Now().Before(key.Exp) {
+		DB.mem -= key.approxMemUsage(name)
 		delete(DB.store, name)
 		return nil, false
 	}
@@ -252,14 +266,14 @@ func del(v *Value, state *GlobalAppState) *Value {
 
 	for _, args := range args {
 		key := args.bulk
-		_, ok := DB.store[key]
-
-		delete(DB.store, key)
-		if ok {
+		if item, ok := DB.store[key]; ok {
+			DB.mem -= item.approxMemUsage(key)
+			delete(DB.store, key)
 			n++
 		}
 
 	}
+	slog.Info("memory", "bytes", DB.mem)
 	return &Value{Type: Integer, integer: n}
 
 }
@@ -274,7 +288,15 @@ func set(v *Value, state *GlobalAppState) *Value {
 	val := args[1].bulk
 
 	DB.mu.Lock()
-	DB.store[key] = &Key{V: val}
+	if old, ok := DB.store[key]; ok {
+		DB.mem -= old.approxMemUsage(key)
+	}
+	item := &Key{V: val}
+	DB.store[key] = item
+
+	DB.mem += item.approxMemUsage(key)
+	slog.Info("memory", "bytes", DB.mem)
+
 	// Written while DB.mu is held so the AOF keeps the same order as the DB updates
 	if state.aof != nil && state.aof.w != nil {
 		state.aof.w.Write(v)
@@ -380,6 +402,7 @@ func FlushDB(v *Value, state *GlobalAppState) *Value {
 	DB.mu.Lock()
 	defer DB.mu.Unlock()
 	DB.store = map[string]*Key{}
+	DB.mem = 0
 	return &Value{Type: String, string: "OK"}
 }
 
@@ -438,8 +461,8 @@ func bgrewriteAOF(v *Value, state *GlobalAppState) *Value {
 		err := state.aof.rewrite(cp)
 		if err != nil {
 			state.lastSavedStatus = SaveFailed
-		}else{
-			
+		} else {
+
 			state.lastSavedStatus = SaveOK
 		}
 		state.lastSaveTime = time.Now()
@@ -448,5 +471,41 @@ func bgrewriteAOF(v *Value, state *GlobalAppState) *Value {
 	}()
 	return &Value{Type: String, string: "Background compaction started!"}
 }
+
+func mutli(v *Value, state *GlobalAppState) *Value {
+	if state.tx != nil {
+		return &Value{Type: Error, err: "ERR , Nested multi are not allowed!"}
+	}
+	state.tx = NewTrasaction()
+
+	return &Value{Type: String, string: "OK"}
+}
+
+func _exec(v *Value, state *GlobalAppState) *Value {
+	if state.tx == nil {
+		return &Value{Type: Error, err: "ERR EXEC without MULTI"}
+	}
+
+	replies := make([]Value, len(state.tx.cmds))
+
+	for i, cmd := range state.tx.cmds {
+		reply := cmd.handler(cmd.V, state)
+		replies[i] = *reply
+	}
+	state.tx = nil
+
+	return &Value{Type: Array, Array: replies}
+}
+
+func discard(v *Value, state *GlobalAppState) *Value {
+	if state.tx == nil {
+		return &Value{Type: Error, err: "ERR DISCARD without MULTI"}
+	}
+	state.tx = nil
+	return &Value{Type: String, string: "OK"}
+}
+
+//TODO: Write eviction policies
+func evictKeys(v *Value, state *GlobalAppState) {}
 
 //TODO: Check the Data race condition

@@ -15,7 +15,22 @@ type Config struct {
 	AOFEnabled  bool
 	AOFFileName string
 	AOFSync     FsyncMode
+	MaxMem      int
+	eviction    Eviction
 }
+type Eviction string
+
+const (
+	NoEviction     Eviction = "noeviction"
+	AllKeysLRU     Eviction = "allkeys-lru"
+	AllKeysLFU     Eviction = "allkeys-lfu"
+	AllKeysRandom  Eviction = "allkeys-random"
+	VolatileLRU    Eviction = "volatile-lru"
+	VolatileLFU    Eviction = "volatile-lfu"
+	VolatileRandom Eviction = "volatile-random"
+	VolatileTTL    Eviction = "volatile-ttl"
+)
+
 type RDBSnapshot struct {
 	Sec         int
 	KeysChanged int
@@ -118,7 +133,49 @@ func parseLine(l string, conf *Config) {
 
 	case "appendonly":
 		conf.AOFEnabled = strings.ToLower(args[1]) == "yes"
+
+	case "maxmemory":
+		maxMem, err := parseMemory(args[1])
+		if err != nil {
+			fmt.Printf("Invalid maxmemory value: %s\n", args[1])
+			return
+		}
+		conf.MaxMem = maxMem
+
+	case "maxmemory-policy":
+		conf.eviction = Eviction(args[1])
+
 	}
 
 }
+
+func parseMemory(s string) (int, error) {
+	s = strings.TrimSpace(strings.ToLower(s))
+
+	unit := 1
+	switch {
+	case strings.HasSuffix(s, "kb"):
+		unit = 1024
+		s = strings.TrimSuffix(s, "kb")
+	case strings.HasSuffix(s, "mb"):
+		unit = 1024 * 1024
+		s = strings.TrimSuffix(s, "mb")
+	case strings.HasSuffix(s, "gb"):
+		unit = 1024 * 1024 * 1024
+		s = strings.TrimSuffix(s, "gb")
+	case strings.HasSuffix(s, "b"):
+		s = strings.TrimSuffix(s, "b")
+	}
+
+	num, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, err
+	}
+	if num < 0 {
+		return 0, fmt.Errorf("negative size %d", num)
+	}
+	fmt.Println("Memory", num*unit)
+	return num * unit, nil
+}
+
 //TODO: : Learn about COW

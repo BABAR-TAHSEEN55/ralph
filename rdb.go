@@ -105,5 +105,11 @@ func SyncRDB(conf *config.Config) error {
 	if err := gob.NewDecoder(f).Decode(&DB.store); err != nil && err != io.EOF {
 		return err
 	}
+	// Decode wrote straight into the map, so count the total again
+	DB.mem = 0
+	for name, key := range DB.store {
+		DB.mem += key.approxMemUsage(name)
+	}
+	slog.Info("memory", "bytes", DB.mem)
 	return nil
 }
