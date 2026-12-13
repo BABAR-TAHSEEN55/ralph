@@ -79,9 +79,9 @@ func set(v *resp.Value, state *GlobalAppState) *resp.Value {
 	}
 
 	// MaxMem 0 means no limit
-	for state.Config.MaxMem > 0 && newMem > state.Config.MaxMem {
+	for state.config.MaxMem > 0 && newMem > state.config.MaxMem {
 		// a value that can never fit must not empty the database
-		if item.ApproxMemUsage(key) > state.Config.MaxMem {
+		if item.ApproxMemUsage(key) > state.config.MaxMem {
 			return &resp.Value{Type: resp.Error, Err: "OOM command not allowed when used memory > 'maxmemory'"}
 		}
 		if err := EvictKeys(v, state, newMem-store.DB.Mem); err != nil {
@@ -99,21 +99,21 @@ func set(v *resp.Value, state *GlobalAppState) *resp.Value {
 	slog.Info("memory", "bytes", store.DB.Mem)
 
 	// Written while DB.mu is held so the AOF keeps the same order as the DB updates
-	if state.Aof != nil && state.Aof.W != nil {
-		state.Aof.W.Write(v)
+	if state.aof != nil && state.aof.W != nil {
+		state.aof.W.Write(v)
 		// Write no longer flushes, so push the buffered AOF entry to the file
 		// if err := state.aof.w.Flush(); err != nil {
 		// 	fmt.Println("AOF flush error:", err)
 		// }
-		if state.Aof.Config.AOFSync == config.Always {
-			if err := state.Aof.W.Flush(); err != nil {
+		if state.aof.Config.AOFSync == config.Always {
+			if err := state.aof.W.Flush(); err != nil {
 				fmt.Println("AOF flush error:", err)
 			}
 
 		}
 	}
 
-	if len(state.Config.Rdb) > 0 {
+	if len(state.config.Rdb) > 0 {
 		persistence.IncrRDBTrackers()
 	}
 	return &resp.Value{Type: resp.String, String: "OK"}
@@ -150,7 +150,7 @@ func echo(v *resp.Value, _ *GlobalAppState) *resp.Value {
 // SAVE: blocks writers while the live DB is written to disk
 func save(v *resp.Value, state *GlobalAppState) *resp.Value {
 	store.DB.Mu.RLock()
-	err := persistence.SaveRDB(state.Config.DirName, state.Config.RdbFileName, store.DB.Store)
+	err := persistence.SaveRDB(state.config.DirName, state.config.RdbFileName, store.DB.Store)
 	store.DB.Mu.RUnlock()
 	if err != nil {
 		return &resp.Value{Type: resp.Error, Err: "ERR " + err.Error()}
@@ -162,21 +162,21 @@ func save(v *resp.Value, state *GlobalAppState) *resp.Value {
 
 func bgSave(v *resp.Value, state *GlobalAppState) *resp.Value {
 	store.DB.Mu.Lock()
-	if state.BgSaveRunning {
+	if state.bgSaveRunning {
 		store.DB.Mu.Unlock()
 		return &resp.Value{Type: resp.Error, Err: "ERR Background save already in progress"}
 	}
-	state.BgSaveRunning = true
+	state.bgSaveRunning = true
 	snapshot := maps.Clone(store.DB.Store)
 	slog.Info("Cloning is successful", "keys", len(snapshot))
 	store.DB.Mu.Unlock()
 
 	go func() {
-		if err := persistence.SaveRDB(state.Config.DirName, state.Config.RdbFileName, snapshot); err != nil {
+		if err := persistence.SaveRDB(state.config.DirName, state.config.RdbFileName, snapshot); err != nil {
 			slog.Error("BGSAVE failed", "error", err)
 		}
 		store.DB.Mu.Lock()
-		state.BgSaveRunning = false
+		state.bgSaveRunning = false
 		// state.dbCopy = nil
 		snapshot = nil
 		store.DB.Mu.Unlock()
@@ -257,14 +257,14 @@ func bgrewriteAOF(v *resp.Value, state *GlobalAppState) *resp.Value {
 
 		cp := make(map[string]*store.Key)
 		cp = maps.Clone(store.DB.Store)
-		err := state.Aof.Rewrite(cp)
+		err := state.aof.Rewrite(cp)
 		if err != nil {
-			state.LastSavedStatus = SaveFailed
+			state.lastSavedStatus = SaveFailed
 		} else {
 
-			state.LastSavedStatus = SaveOK
+			state.lastSavedStatus = SaveOK
 		}
-		state.LastSaveTime = time.Now()
+		state.lastSaveTime = time.Now()
 		defer store.DB.Mu.Unlock()
 
 	}()
@@ -274,9 +274,9 @@ func bgrewriteAOF(v *resp.Value, state *GlobalAppState) *resp.Value {
 // TODO: Write eviction policies
 
 func EvictKeys(v *resp.Value, state *GlobalAppState, requireMem int) error {
-	switch state.Config.Eviction {
+	switch state.config.Eviction {
 	case config.AllKeysRandom:
-		return policies.AllRandomEvict(state.Config, requireMem)
+		return policies.AllRandomEvict(state.config, requireMem)
 	default: 
 		return errors.New("OOM command not allowed when used memory > 'maxmemory'")
 	}
