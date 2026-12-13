@@ -277,7 +277,11 @@ func EvictKeys(v *resp.Value, state *GlobalAppState, requireMem int) error {
 	switch state.config.Eviction {
 	case config.AllKeysRandom:
 		return policies.AllRandomEvict(state.config, requireMem)
-	default: 
+	case config.AllKeysLFU:
+		return policies.AllKeysLFU(state.config, requireMem)
+	case config.AllKeysLRU:
+		return policies.AllKeysLRU(state.config, requireMem)
+	default:
 		return errors.New("OOM command not allowed when used memory > 'maxmemory'")
 	}
 }
