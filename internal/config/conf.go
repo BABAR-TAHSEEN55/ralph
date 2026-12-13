@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -16,7 +17,8 @@ type Config struct {
 	AOFFileName string
 	AOFSync     FsyncMode
 	MaxMem      int
-	eviction    Eviction
+	Eviction    Eviction
+	MemSample   int
 }
 type Eviction string
 
@@ -52,6 +54,8 @@ func NewConfig() *Config {
 		AOFEnabled:  false,
 		AOFFileName: "appendonly.aof",
 		AOFSync:     Everysec,
+		Eviction:    NoEviction,
+		MemSample:   50,
 	}
 }
 
@@ -143,8 +147,16 @@ func parseLine(l string, conf *Config) {
 		conf.MaxMem = maxMem
 
 	case "maxmemory-policy":
-		conf.eviction = Eviction(args[1])
+		conf.Eviction = Eviction(args[1])
 
+	case "maxmemory-samples":
+		MemSamp, err := strconv.Atoi(args[1])
+		if err != nil {
+			slog.Error("Unable to parse the MemSamp from redis.conf! Assinging default value")
+			conf.MemSample = 50
+			break
+		}
+		conf.MemSample = MemSamp
 	}
 
 }

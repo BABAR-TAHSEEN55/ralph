@@ -1,6 +1,7 @@
 package store
 
 import (
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -19,8 +20,10 @@ func NewDatabase() *Database {
 }
 
 type Key struct {
-	V   string
-	Exp time.Time
+	V                   string
+	Exp                 time.Time
+	LastAccessedTime    time.Time
+	LastItemAccessCount int
 }
 
 func (k *Key) ApproxMemUsage(name string) int {
@@ -44,5 +47,9 @@ func Lookup(name string) (*Key, bool) {
 		delete(DB.Store, name)
 		return nil, false
 	}
+	key.LastAccessedTime = time.Now()
+	key.LastItemAccessCount++
+	slog.Info("key accessed", "last_accessed", key.LastAccessedTime, "count", key.LastItemAccessCount)
+
 	return key, true
 }

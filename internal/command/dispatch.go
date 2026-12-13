@@ -41,13 +41,13 @@ func Handle(conn net.Conn, v *resp.Value, state *GlobalAppState) *resp.Value {
 	handler, ok := Handlers[cmd]
 	if !ok {
 		fmt.Println("Invalid command ", cmd)
-		// NewWriter(conn).Write(&Value{Type: Error, err: "ERR unknown command '" + cmd + "'"})
+
 		w := resp.NewWriter(conn)
 		w.Write(&resp.Value{Type: resp.Error, Err: "ERR unknown command " + cmd})
 		_ = w.Flush()
 		return &resp.Value{Type: resp.Error, Err: "ERR Invalid arguments"}
 	}
-	// Inside MULTI, commands are only stored. EXEC runs them later.
+
 	if state.tx != nil && cmd != "MULTI" && cmd != "EXEC" && cmd != "DISCARD" {
 		state.tx.cmds = append(state.tx.cmds, &TxCommands{V: v, handler: handler})
 		queued := &resp.Value{Type: resp.String, String: "QUEUED"}
