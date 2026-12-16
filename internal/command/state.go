@@ -2,8 +2,8 @@ package command
 
 import (
 	"log/slog"
+	"sync"
 	"time"
-
 	"github.com/BABAR-TAHSEEN55/ralph/internal/config"
 	"github.com/BABAR-TAHSEEN55/ralph/internal/persistence"
 	"github.com/BABAR-TAHSEEN55/ralph/internal/resp"
@@ -37,11 +37,15 @@ type GlobalAppState struct {
 	lastSaveTime    time.Time
 	lastSavedStatus SaveStatus
 	tx              *Transaction
+
+	monMu    sync.Mutex
+	monitors map[*Client]struct{} // Consumes 0 bytes and is easy to deal with map
 }
 
 func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	state := GlobalAppState{
-		config: conf,
+		config:   conf,
+		monitors: make(map[*Client]struct{}),
 	}
 	if conf.AOFEnabled {
 		state.aof = persistence.NewAOF(conf)
@@ -49,7 +53,7 @@ func NewGlobalAppState(conf *config.Config) *GlobalAppState {
 	// }
 
 	if len(conf.Rdb) > 0 {
-		persistence.InitRDBTracking(conf.Rdb, func() { bgSave(nil, &state) })
+		persistence.InitRDBTracking(conf.Rdb, func() { bgSave(nil, nil, &state) })
 
 	}
 	if conf.AOFEnabled && conf.AOFSync == config.Everysec {
@@ -73,7 +77,7 @@ func (s *GlobalAppState) SyncAOF() error {
 	blankState := &GlobalAppState{config: s.aof.Config} // aof nil, so replay doesn't re-append
 	return s.aof.Sync(func(v *resp.Value) {
 		if handler, ok := Handlers[v.Command()]; ok {
-			handler(v, blankState)
+			handler(nil, v, blankState)
 		}
 	})
 }

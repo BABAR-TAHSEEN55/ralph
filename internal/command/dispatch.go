@@ -2,12 +2,11 @@ package command
 
 import (
 	"fmt"
-	"net"
 
 	"github.com/BABAR-TAHSEEN55/ralph/internal/resp"
 )
 
-type Handler func(*resp.Value, *GlobalAppState) *resp.Value
+type Handler func(*Client, *resp.Value, *GlobalAppState) *resp.Value
 
 var Handlers = map[string]Handler{
 	"GET":          get,
@@ -27,12 +26,14 @@ var Handlers = map[string]Handler{
 	"MULTI":   mutli,
 	"EXEC":    _exec,
 	"DISCARD": discard,
+
+	"MONITOR": monitor,
 }
 
-func Handle(conn net.Conn, v *resp.Value, state *GlobalAppState) *resp.Value {
+func Handle(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	if v == nil || len(v.Array) == 0 {
 		errReply := &resp.Value{Type: resp.Error, Err: "ERR Invalid arguments"}
-		w := resp.NewWriter(conn)
+		w := resp.NewWriter(c.Conn)
 		w.Write(errReply)
 		_ = w.Flush()
 		return errReply
@@ -42,23 +43,27 @@ func Handle(conn net.Conn, v *resp.Value, state *GlobalAppState) *resp.Value {
 	if !ok {
 		fmt.Println("Invalid command ", cmd)
 
-		w := resp.NewWriter(conn)
+		w := resp.NewWriter(c.Conn)
 		w.Write(&resp.Value{Type: resp.Error, Err: "ERR unknown command " + cmd})
 		_ = w.Flush()
 		return &resp.Value{Type: resp.Error, Err: "ERR Invalid arguments"}
 	}
 
-	if state.tx != nil && cmd != "MULTI" && cmd != "EXEC" && cmd != "DISCARD" {
-		state.tx.cmds = append(state.tx.cmds, &TxCommands{V: v, handler: handler})
+	if cmd != "MONITOR" {
+		state.feedMonitors(c, v)
+	}
+
+	if c.tx != nil && cmd != "MULTI" && cmd != "EXEC" && cmd != "DISCARD" && cmd != "MONITOR" {
+		c.tx.cmds = append(c.tx.cmds, &TxCommands{V: v, handler: handler})
 		queued := &resp.Value{Type: resp.String, String: "QUEUED"}
-		w := resp.NewWriter(conn)
+		w := resp.NewWriter(c.Conn)
 		w.Write(queued)
 		_ = w.Flush()
 		return queued
 	}
 
-	reply := handler(v, state)
-	w := resp.NewWriter(conn)
+	reply := handler(c, v, state)
+	w := resp.NewWriter(c.Conn)
 	w.Write(reply)
 	_ = w.Flush()
 	return reply

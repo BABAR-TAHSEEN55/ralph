@@ -18,35 +18,35 @@ func NewTrasaction() *Transaction {
 	return &Transaction{}
 }
 
-func mutli(v *resp.Value, state *GlobalAppState) *resp.Value {
-	if state.tx != nil {
+func mutli(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
+	if c.tx != nil {
 		return &resp.Value{Type: resp.Error, Err: "ERR , Nested multi are not allowed!"}
 	}
-	state.tx = NewTrasaction()
+	c.tx = NewTrasaction()
 
 	return &resp.Value{Type: resp.String, String: "OK"}
 }
 
-func _exec(v *resp.Value, state *GlobalAppState) *resp.Value {
-	if state.tx == nil {
+func _exec(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
+	if c.tx == nil {
 		return &resp.Value{Type: resp.Error, Err: "ERR EXEC without MULTI"}
 	}
 
-	replies := make([]resp.Value, len(state.tx.cmds))
+	replies := make([]resp.Value, len(c.tx.cmds))
 
-	for i, cmd := range state.tx.cmds {
-		reply := cmd.handler(cmd.V, state)
+	for i, cmd := range c.tx.cmds {
+		reply := cmd.handler(c, cmd.V, state)
 		replies[i] = *reply
 	}
-	state.tx = nil
+	c.tx = nil
 
 	return &resp.Value{Type: resp.Array, Array: replies}
 }
 
-func discard(v *resp.Value, state *GlobalAppState) *resp.Value {
-	if state.tx == nil {
+func discard(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
+	if c.tx == nil {
 		return &resp.Value{Type: resp.Error, Err: "ERR DISCARD without MULTI"}
 	}
-	state.tx = nil
+	c.tx = nil
 	return &resp.Value{Type: resp.String, String: "OK"}
 }

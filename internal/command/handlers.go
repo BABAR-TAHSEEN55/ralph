@@ -15,7 +15,7 @@ import (
 	"github.com/BABAR-TAHSEEN55/ralph/internal/store"
 )
 
-func get(v *resp.Value, state *GlobalAppState) *resp.Value {
+func get(_ *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 	if len(args) != 1 {
 		return &resp.Value{Type: resp.Error, Err: "ERR Invalid number of arguments for 'GET'"}
@@ -32,11 +32,11 @@ func get(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.Bulk, Bulk: val.V}
 }
 
-func command(v *resp.Value, _ *GlobalAppState) *resp.Value {
+func command(_ *Client, v *resp.Value, _ *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "OK"}
 }
 
-func del(v *resp.Value, state *GlobalAppState) *resp.Value {
+func del(_ *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 
 	if len(args) < 1 {
@@ -59,7 +59,7 @@ func del(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.Integer, Integer: n}
 
 }
-func set(v *resp.Value, state *GlobalAppState) *resp.Value {
+func set(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 	// if len(args) > 2 {
 	if len(args) != 2 {
@@ -84,7 +84,7 @@ func set(v *resp.Value, state *GlobalAppState) *resp.Value {
 		if item.ApproxMemUsage(key) > state.config.MaxMem {
 			return &resp.Value{Type: resp.Error, Err: "OOM command not allowed when used memory > 'maxmemory'"}
 		}
-		if err := EvictKeys(v, state, newMem-store.DB.Mem); err != nil {
+		if err := EvictKeys(c, v, state, newMem-store.DB.Mem); err != nil {
 			return &resp.Value{Type: resp.Error, Err: err.Error()}
 		}
 		// eviction changed Mem, and may have removed this key
@@ -119,7 +119,7 @@ func set(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "OK"}
 }
 
-func ping(v *resp.Value, _ *GlobalAppState) *resp.Value {
+func ping(c *Client, v *resp.Value, _ *GlobalAppState) *resp.Value {
 	// 	args := v.Array[1:]
 	// 	fmt.Println("DEBUG", args)
 	// 	if len(args) != 1 {
@@ -131,7 +131,7 @@ func ping(v *resp.Value, _ *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "PONG"}
 }
 
-func echo(v *resp.Value, _ *GlobalAppState) *resp.Value {
+func echo(c *Client, v *resp.Value, _ *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 	fmt.Println(args)
 	if len(args) != 1 {
@@ -148,7 +148,7 @@ func echo(v *resp.Value, _ *GlobalAppState) *resp.Value {
 }
 
 // SAVE: blocks writers while the live DB is written to disk
-func save(v *resp.Value, state *GlobalAppState) *resp.Value {
+func save(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	store.DB.Mu.RLock()
 	err := persistence.SaveRDB(state.config.DirName, state.config.RdbFileName, store.DB.Store)
 	store.DB.Mu.RUnlock()
@@ -160,7 +160,7 @@ func save(v *resp.Value, state *GlobalAppState) *resp.Value {
 
 //TODO: Use channels and make your redis actually single threaded a setting or something that does this would be cool
 
-func bgSave(v *resp.Value, state *GlobalAppState) *resp.Value {
+func bgSave(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	store.DB.Mu.Lock()
 	if state.bgSaveRunning {
 		store.DB.Mu.Unlock()
@@ -185,7 +185,7 @@ func bgSave(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "Background saving started"}
 }
 
-func dbsize(v *resp.Value, state *GlobalAppState) *resp.Value {
+func dbsize(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	if len(v.Array) != 1 {
 		return &resp.Value{Type: resp.Error, Err: "ERR wrong number of arguments for 'DBSIZE'"}
 	}
@@ -197,7 +197,7 @@ func dbsize(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.Integer, Integer: size}
 }
 
-func FlushDB(v *resp.Value, state *GlobalAppState) *resp.Value {
+func FlushDB(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	store.DB.Mu.Lock()
 	defer store.DB.Mu.Unlock()
 	store.DB.Store = map[string]*store.Key{}
@@ -205,7 +205,7 @@ func FlushDB(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.String, String: "OK"}
 }
 
-func expire(v *resp.Value, state *GlobalAppState) *resp.Value {
+func expire(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 	if len(args) != 2 {
 		return &resp.Value{Type: resp.Error, Err: "ERR wrong number of arguments for 'EXPIRE'"}
@@ -229,7 +229,7 @@ func expire(v *resp.Value, state *GlobalAppState) *resp.Value {
 	return &resp.Value{Type: resp.Integer, Integer: 1}
 }
 
-func ttl(v *resp.Value, state *GlobalAppState) *resp.Value {
+func ttl(c *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	args := v.Array[1:]
 	if len(args) != 1 {
 		return &resp.Value{Type: resp.Error, Err: "ERR wrong number of arguments for 'TTL'"}
@@ -249,7 +249,7 @@ func ttl(v *resp.Value, state *GlobalAppState) *resp.Value {
 
 	return &resp.Value{Type: resp.Integer, Integer: remaining}
 }
-func bgrewriteAOF(v *resp.Value, state *GlobalAppState) *resp.Value {
+func bgrewriteAOF(_ *Client, v *resp.Value, state *GlobalAppState) *resp.Value {
 	//background work
 	go func() {
 		slog.Info("AOF rewrite started!")
@@ -273,7 +273,7 @@ func bgrewriteAOF(v *resp.Value, state *GlobalAppState) *resp.Value {
 
 // TODO: Write eviction policies
 
-func EvictKeys(v *resp.Value, state *GlobalAppState, requireMem int) error {
+func EvictKeys(c *Client, v *resp.Value, state *GlobalAppState, requireMem int) error {
 	switch state.config.Eviction {
 	case config.AllKeysRandom:
 		return policies.AllRandomEvict(state.config, requireMem)

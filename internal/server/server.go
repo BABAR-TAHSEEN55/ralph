@@ -32,6 +32,8 @@ func ListenAndServe(state *command.GlobalAppState) {
 func handle(conn net.Conn, state *command.GlobalAppState) {
 
 	defer conn.Close()
+	client := &command.Client{Conn: conn}
+	defer state.RemoveClient(client)
 
 	r := bufio.NewReader(conn)
 	for {
@@ -44,7 +46,7 @@ func handle(conn net.Conn, state *command.GlobalAppState) {
 			return
 		}
 		// helpers.Handle(conn, &v)
-		command.Handle(conn, &v, state)
+		command.Handle(client, &v, state)
 
 		// if _, err := conn.Write([]byte(v.Reply(v.Array))); err != nil {
 		// 	return
